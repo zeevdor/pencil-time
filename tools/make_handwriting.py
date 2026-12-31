@@ -90,7 +90,7 @@ def add(st,w):
 NV=10
 for d in range(10):
     for v in range(NV):add(*glyph('U35',str(d),v))
-CH=''.join(sorted(set('SunMonTueWedThuFriSatJanFebMarAprMayJunJulAugSepOctNovDecsteps')))
+CH=''.join(sorted(set('SunMonTueWedThuFriSatJanFebMarAprMayJunJulAugSepOctNovDecsteps')))+'P'  # P for AM and PM, at the end so that the other shapes stay the same
 for c in CH:
     for v in(0,1):add(*glyph('U35',c,v))
 rng=np.random.default_rng(4);T=64

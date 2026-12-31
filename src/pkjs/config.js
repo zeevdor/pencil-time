@@ -29,6 +29,17 @@ module.exports = [
         options: COLORS.map(function(colors, index) {
           return { label: label(colors), value: String(index) };
         })
+      },
+      {
+        type: 'radiogroup',
+        messageKey: 'TIME_FORMAT',
+        label: 'Time format',
+        defaultValue: '0',
+        options: [
+          { label: 'Same as watch', value: '0' },
+          { label: '12 hour, with AM and PM', value: '1' },
+          { label: '24 hour', value: '2' }
+        ]
       }
     ]
   },

@@ -15,7 +15,8 @@
         "displayName": "Pencil Time",
         "enableMultiJS": true,
         "messageKeys": [
-            "COLORS"
+            "COLORS",
+            "TIME_FORMAT"
         ],
         "projectType": "native",
         "resources": {
@@ -30,5 +31,5 @@
             "watchface": true
         }
     },
-    "version": "1.1.1"
+    "version": "1.2.1"
 }

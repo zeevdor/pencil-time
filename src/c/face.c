@@ -9,12 +9,9 @@
 #define DATE_MAX_WIDTH 184
 #define DATE_BOTTOM 86          // The date's rows end and the time's rows start
 
-#define TIME_HEIGHT 76
-#define TIME_BASELINE 168
-#define TIME_MAX_WIDTH 230
-#define TIME_DIGIT_GAP 10
-#define TIME_COLON_GAP 24
-#define TIME_LINE_WIDTH 9
+#define TIME_MIDDLE 130
+#define AM_PM_HEIGHT 23
+#define AM_PM_GAP 8             // From the last digit
 #define TIME_BOTTOM 177         // The time's rows end and the steps' rows start
 
 #define STEPS_BASELINE 212
@@ -28,6 +25,17 @@
 #define BATTERY_TOP 226
 #define BATTERY_WIDTH 40
 #define BATTERY_HEIGHT 15
+
+typedef struct {
+    int height;
+    int max_width;              // With AM or PM
+    int digit_gap;
+    int colon_gap;
+    int half_line_width;        // In 1/16 px
+} TimeLayout;
+
+static const TimeLayout LAYOUT_24H = { 76, 230, 10, 24, 72 };
+static const TimeLayout LAYOUT_12H = { 61, 236, 8, 19, 62 };   // Smaller, to leave room for AM or PM
 
 // In glyph units
 #define LETTER_GAP (GLYPH_HEIGHT * 16 / 100)
@@ -44,11 +52,12 @@ typedef struct {
 
 #define NOT_SET -2
 
+static bool s_is_24h;
 static int s_day = NOT_SET;
 static int s_steps = NOT_SET;       // -1 when Health has no data
 static int s_battery = NOT_SET;
 
-static char s_digits[5];
+static char s_time_text[7];         // Such as 1436, or 236PM
 // --- GLYPHS ---
 static GPoint glyph_point(const PlacedGlyph *placed, int index) {
     return GPoint(placed->origin.x + POINTS[index][0] * placed->scale_x / 1024,
@@ -134,6 +143,10 @@ static void draw_text(const char *text, int baseline, int max_width) {
 }
 
 // --- DATE, STEPS AND BATTERY ---
+void face_set_24h(bool is_24h) {
+    s_is_24h = is_24h;
+}
+
 void face_set_date(const struct tm *time) {
     static const char DAYS[][4] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     static const char MONTHS[][4] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
@@ -199,14 +212,18 @@ void face_set_battery(int percent) {
 // --- TIME ---
 void face_set_time(const struct tm *time) {
     int hour = time->tm_hour;
-    if (!clock_is_24h_style()) {
+    if (!s_is_24h) {
         hour = hour % 12 ? hour % 12 : 12;
     }
     char digits[5];
-    snprintf(digits, sizeof(digits), clock_is_24h_style() ? "%02d%02d" : "%d%02d", hour, time->tm_min);
-    if (strcmp(digits, s_digits) == 0) {
+    snprintf(digits, sizeof(digits), s_is_24h ? "%02d%02d" : "%d%02d", hour, time->tm_min);
+    const char *am_pm = s_is_24h ? "" : time->tm_hour < 12 ? "AM" : "PM";
+    char text[sizeof(s_time_text)];
+    snprintf(text, sizeof(text), "%s%s", digits, am_pm);
+    if (strcmp(text, s_time_text) == 0) {
         return;
     }
+    strcpy(s_time_text, text);
 
     // Each digit keeps its shape until it changes, and no shape appears twice.
     int count = strlen(digits);
@@ -227,30 +244,46 @@ void face_set_time(const struct tm *time) {
         natural_width += glyphs[i]->width;
     }
 
+    // Everything but the digits has a fixed width. All widths from here are in 1/16 px.
+    const TimeLayout *layout = s_is_24h ? &LAYOUT_24H : &LAYOUT_12H;
+    int32_t fixed_width = ((count - 2) * layout->digit_gap + layout->colon_gap) * PENCIL_UNIT;
+    int32_t letter_scale = AM_PM_HEIGHT * PENCIL_UNIT * 1024 / GLYPH_HEIGHT;
+    for (int i = 0; am_pm[i]; i++) {
+        fixed_width += i ? LETTER_GAP * letter_scale / 1024 : AM_PM_GAP * PENCIL_UNIT;
+        fixed_width += find_glyph(am_pm[i], 0)->width * letter_scale / 1024;
+    }
+
     // Wide digits are made narrower, so that the height is always the same
-    int32_t gaps = (count - 2) * TIME_DIGIT_GAP + TIME_COLON_GAP;
-    int32_t scale_y = TIME_HEIGHT * PENCIL_UNIT * 1024 / GLYPH_HEIGHT;
-    int32_t scale_x = (TIME_MAX_WIDTH - gaps) * PENCIL_UNIT * 1024 / natural_width;
+    int32_t scale_y = layout->height * PENCIL_UNIT * 1024 / GLYPH_HEIGHT;
+    int32_t scale_x = (layout->max_width * PENCIL_UNIT - fixed_width) * 1024 / natural_width;
     scale_x = scale_x > scale_y ? scale_y : scale_x;
-    int32_t x = CENTER_X * PENCIL_UNIT - (natural_width * scale_x / 1024 + gaps * PENCIL_UNIT) / 2;
+    int32_t x = CENTER_X * PENCIL_UNIT - (natural_width * scale_x / 1024 + fixed_width) / 2;
+    int32_t top = TIME_MIDDLE * PENCIL_UNIT - layout->height * PENCIL_UNIT / 2;
+    int32_t baseline = top + layout->height * PENCIL_UNIT;
 
     pencil_erase_rows(DATE_BOTTOM, TIME_BOTTOM);
     for (int i = 0; i < count; i++) {
-        PlacedGlyph placed = { glyphs[i], GPoint(x, TIME_BASELINE * PENCIL_UNIT), scale_x, scale_y,
-                               TIME_LINE_WIDTH * PENCIL_UNIT / 2 };
+        PlacedGlyph placed = { glyphs[i], GPoint(x, baseline), scale_x, scale_y, layout->half_line_width };
         draw_glyph(&placed);
         x += glyphs[i]->width * scale_x / 1024;
         if (i == count - 3) {
             for (int dot = 0; dot < 2; dot++) {
-                GPoint middle = GPoint(x + TIME_COLON_GAP * PENCIL_UNIT / 2, (119 + dot * 27) * PENCIL_UNIT);
+                GPoint middle = GPoint(x + layout->colon_gap * PENCIL_UNIT / 2,
+                                       (TIME_MIDDLE + (dot ? 16 : -11) * layout->height / LAYOUT_24H.height) * PENCIL_UNIT);
                 GPoint from = GPoint(middle.x - 16, middle.y - 8), to = GPoint(middle.x + 16, middle.y + 16);
-                PencilLine line = { .half_width = 92, .length = pencil_distance(from, to), .phase = TRIG_MAX_ANGLE / 4 };
+                PencilLine line = { .half_width = layout->half_line_width + 20, .length = pencil_distance(from, to),
+                                    .phase = TRIG_MAX_ANGLE / 4 };
                 pencil_line_segment(&line, from, to);
             }
-            x += TIME_COLON_GAP * PENCIL_UNIT;
-        } else {
-            x += TIME_DIGIT_GAP * PENCIL_UNIT;
+            x += layout->colon_gap * PENCIL_UNIT;
+        } else if (i < count - 1) {
+            x += layout->digit_gap * PENCIL_UNIT;
         }
     }
-    strcpy(s_digits, digits);
+    for (int i = 0; am_pm[i]; i++) {
+        x += i ? LETTER_GAP * letter_scale / 1024 : AM_PM_GAP * PENCIL_UNIT;
+        PlacedGlyph placed = { find_glyph(am_pm[i], 0), GPoint(x, baseline), letter_scale, letter_scale, TEXT_HALF_WIDTH };
+        draw_glyph(&placed);
+        x += placed.glyph->width * letter_scale / 1024;
+    }
 }

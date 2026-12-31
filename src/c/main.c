@@ -3,6 +3,15 @@
 #include "pencil.h"
 
 #define PERSIST_COLORS 1
+#define PERSIST_TIME_FORMAT 2
+
+// The values must match the options in src/pkjs/config.js
+typedef enum {
+    TIME_FORMAT_WATCH,      // Same as the watch's own setting
+    TIME_FORMAT_12H,
+    TIME_FORMAT_24H,
+    TIME_FORMAT_COUNT
+} TimeFormat;
 
 #define LOW_BATTERY 20     // From here down the battery is red
 
@@ -41,6 +50,7 @@ static Window *s_window;
 static Layer *s_layer;
 static int s_colors;
 static bool s_battery_low;
+static int s_time_format;
 
 static void redraw(void) {
     if (s_layer) {
@@ -67,36 +77,57 @@ static void set_colors(int index) {
     apply_colors();
 }
 
-static void settings_received(DictionaryIterator *message, void *context) {
-    Tuple *colors = dict_find(message, MESSAGE_KEY_COLORS);
-    if (!colors) {
-        return;
-    }
-    // The settings page sends the choice as text
-    int index = colors->type == TUPLE_CSTRING ? atoi(colors->value->cstring) : colors->value->int32;
-    set_colors(index);
-    persist_write_int(PERSIST_COLORS, s_colors);
-}
-
 // --- EVENTS ---
 static void update_steps(void) {
     time_t now = time(NULL);
-    HealthServiceAccessibilityMask mask = health_service_metric_accessible(HealthMetricStepCount, time_start_of_today(), now);
+    // Not from the start of today, because just after midnight that would be an empty period
+    HealthServiceAccessibilityMask mask = health_service_metric_accessible(HealthMetricStepCount, now - SECONDS_PER_HOUR, now);
     bool available = mask & HealthServiceAccessibilityMaskAvailable;
     face_set_steps(available ? (int)health_service_sum_today(HealthMetricStepCount) : -1);
 }
 
 static void tick_handler(struct tm *time, TimeUnits units_changed) {
     update_steps();
+    face_set_24h(s_time_format == TIME_FORMAT_WATCH ? clock_is_24h_style() : s_time_format == TIME_FORMAT_24H);
     face_set_date(time);
     face_set_time(time);
     redraw();
+}
+
+static void show_now(void) {
+    time_t now = time(NULL);
+    tick_handler(localtime(&now), MINUTE_UNIT);
 }
 
 static void battery_handler(BatteryChargeState state) {
     face_set_battery(state.charge_percent);
     s_battery_low = state.charge_percent <= LOW_BATTERY;
     apply_colors();
+}
+
+// --- SETTINGS ---
+// An unknown choice becomes the first one
+static void set_time_format(int format) {
+    s_time_format = format >= 0 && format < TIME_FORMAT_COUNT ? format : TIME_FORMAT_WATCH;
+}
+
+// The settings page sends each choice as text
+static int read_choice(const Tuple *tuple) {
+    return tuple->type == TUPLE_CSTRING ? atoi(tuple->value->cstring) : tuple->value->int32;
+}
+
+static void settings_received(DictionaryIterator *message, void *context) {
+    Tuple *colors = dict_find(message, MESSAGE_KEY_COLORS);
+    if (colors) {
+        set_colors(read_choice(colors));
+        persist_write_int(PERSIST_COLORS, s_colors);
+    }
+    Tuple *time_format = dict_find(message, MESSAGE_KEY_TIME_FORMAT);
+    if (time_format) {
+        set_time_format(read_choice(time_format));
+        persist_write_int(PERSIST_TIME_FORMAT, s_time_format);
+        show_now();
+    }
 }
 
 static void draw_layer(Layer *layer, GContext *ctx) {
@@ -117,8 +148,8 @@ static void window_load(Window *window) {
 
     set_colors(persist_read_int(PERSIST_COLORS));   // 0 if nothing is saved
     battery_handler(battery_state_service_peek());
-    time_t now = time(NULL);
-    tick_handler(localtime(&now), MINUTE_UNIT);
+    set_time_format(persist_read_int(PERSIST_TIME_FORMAT));
+    show_now();
     tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
     battery_state_service_subscribe(battery_handler);
 }
@@ -141,7 +172,7 @@ int main(void) {
     window_set_window_handlers(s_window, (WindowHandlers) { .load = window_load, .unload = window_unload });
 
     app_message_register_inbox_received(settings_received);
-    app_message_open(128, 0);   // One short setting from the phone, nothing is sent back
+    app_message_open(128, 0);   // Two short settings from the phone, nothing is sent back
 
     window_stack_push(s_window, true);
 

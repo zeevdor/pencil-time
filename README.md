@@ -6,9 +6,11 @@ A digital watchface for the Pebble Round 2 (`gabbro`, 260 x 260) that looks hand
 
 ![The eight color choices](screenshots/colors.png)
 
+![12 hour time with PM after the digits](screenshots/12_hour.png)
+
 ## What it shows
 
-- **Middle:** the time, in 12 or 24 hour format, as set on the watch.
+- **Middle:** the time, in 24 hour format, or in 12 hour format with a small AM or PM after the digits.
 - **Above:** weekday, day and month, in English.
 - **Below:** today's steps, and the battery. Each shading line is 10%. The shading is green, and red from 20% down.
 
@@ -16,13 +18,16 @@ There are 10 versions of each digit, so the digits of 11:11 are all different.
 
 ## Privacy
 
-The watchface reads today's step count from Pebble Health and shows it on the watch. The phone part only shows the settings page and sends the chosen colors to the watch. Nothing else is stored, and nothing goes to the internet. If Health is off, it shows `--` instead of the steps.
+The watchface reads today's step count from Pebble Health and shows it on the watch. The phone part only shows the settings page and sends your choices to the watch. Nothing else is stored, and nothing goes to the internet. If Health is off, it shows `--` instead of the steps.
 
-## Colors
+## Settings
 
-Choose one of eight pencil and paper combinations in the watchface's settings in the Pebble phone app. The default is black on white.
+Open the watchface's settings in the Pebble phone app.
 
-To add one, add it to `COLORS` in both `src/c/main.c` and `src/pkjs/config.js`, in the same order.
+- **Pencil and paper:** eight color combinations. The default is black on white.
+- **Time format:** same as the watch (the default), 12 hour with AM and PM, or 24 hour.
+
+To add a color combination, add it to `COLORS` in both `src/c/main.c` and `src/pkjs/config.js`, in the same order.
 
 ## Build
 
