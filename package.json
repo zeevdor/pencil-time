@@ -1,0 +1,34 @@
+{
+    "author": "Zeev",
+    "dependencies": {
+        "@rebble/clay": "1.1.0"
+    },
+    "keywords": [
+        "pebble-app"
+    ],
+    "name": "pencil-time",
+    "pebble": {
+        "capabilities": [
+            "health",
+            "configurable"
+        ],
+        "displayName": "Pencil Time",
+        "enableMultiJS": true,
+        "messageKeys": [
+            "COLORS"
+        ],
+        "projectType": "native",
+        "resources": {
+            "media": []
+        },
+        "sdkVersion": "3",
+        "targetPlatforms": [
+            "gabbro"
+        ],
+        "uuid": "8772c304-a780-4a13-bd4a-30d4478c603c",
+        "watchapp": {
+            "watchface": true
+        }
+    },
+    "version": "1.1.1"
+}

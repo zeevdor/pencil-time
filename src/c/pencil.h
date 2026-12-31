@@ -1,0 +1,32 @@
+#pragma once
+#include <pebble.h>
+
+// The drawing is kept in a bitmap, so a stroke only has to be drawn once.
+bool pencil_init(GSize size);
+void pencil_deinit(void);
+typedef enum {
+    PENCIL_MAIN,
+    PENCIL_BATTERY,
+    PENCIL_COUNT
+} PencilId;
+
+// Paper first, then light, medium and dark pencil. Works at any time, nothing is redrawn.
+typedef struct { GColor shades[4]; } PencilColors;
+void pencil_set_colors(PencilId pencil, const PencilColors *colors);
+
+void pencil_draw_paper(GContext *ctx, GPoint origin);
+void pencil_erase_rows(int top, int bottom);
+
+// A line being drawn. Coordinates and lengths are in 1/16 px.
+typedef struct {
+    PencilId pencil;
+    int16_t half_width;
+    int32_t length;     // Whole stroke, for the taper at both ends
+    int32_t position;   // Distance from the start of the stroke
+    int32_t phase;      // Varies the pressure from stroke to stroke
+} PencilLine;
+
+#define PENCIL_UNIT 16
+
+int32_t pencil_distance(GPoint from, GPoint to);
+void pencil_line_segment(PencilLine *line, GPoint from, GPoint to);

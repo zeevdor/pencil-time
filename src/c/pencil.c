@@ -1,0 +1,137 @@
+#include "pencil.h"
+#include "handwriting.h"
+
+// Darker pixels have higher levels: paper, light gray, dark gray, black
+#define LEVELS 3
+#define SHADES (LEVELS + 1)
+#define ONE 1024    // Fixed point for ink amounts
+
+static GBitmap *s_paper;
+static GColor s_palette[16];    // Used by the bitmap, so a new color shows at the next draw
+static GSize s_size;
+
+// How much ink each grain height needs to reach each level
+static int16_t s_ink_needed[16][LEVELS];
+
+bool pencil_init(GSize size) {
+    s_size = size;
+    s_paper = gbitmap_create_blank_with_palette(size, GBitmapFormat4BitPalette, s_palette, false);
+    if (!s_paper) {
+        return false;
+    }
+    pencil_erase_rows(0, size.h);
+
+    static const int16_t LEVEL_INK[LEVELS] = { 160, 368, 576 };
+    // (grain / 16) ^ 1.6 * 0.43, the high spots of the paper take less graphite
+    static const int16_t GRAIN_INK[16] = { 2, 10, 23, 39, 58, 79, 104, 130, 159, 190, 223, 258, 295, 334, 375, 417 };
+    for (int g = 0; g < 16; g++) {
+        for (int l = 0; l < LEVELS; l++) {
+            s_ink_needed[g][l] = LEVEL_INK[l] + GRAIN_INK[g];
+        }
+    }
+    return true;
+}
+
+void pencil_deinit(void) {
+    if (s_paper) {
+        gbitmap_destroy(s_paper);
+        s_paper = NULL;
+    }
+}
+
+void pencil_set_colors(PencilId pencil, const PencilColors *colors) {
+    memcpy(&s_palette[pencil * SHADES], colors->shades, sizeof(colors->shades));
+}
+
+void pencil_draw_paper(GContext *ctx, GPoint origin) {
+    if (s_paper) {
+        graphics_context_set_compositing_mode(ctx, GCompOpAssign);
+        graphics_draw_bitmap_in_rect(ctx, s_paper, GRect(origin.x, origin.y, s_size.w, s_size.h));
+    }
+}
+
+void pencil_erase_rows(int top, int bottom) {
+    top = top < 0 ? 0 : top;
+    bottom = bottom > s_size.h ? s_size.h : bottom;
+    if (s_paper && top < bottom) {
+        int stride = gbitmap_get_bytes_per_row(s_paper);
+        memset(gbitmap_get_data(s_paper) + top * stride, 0, (bottom - top) * stride);
+    }
+}
+
+static int32_t square_root(int32_t value) {
+    int32_t root = 0;
+    for (int32_t bit = 1 << 15; bit; bit >>= 1) {
+        int32_t next = root + bit;
+        if (next <= value / next) {
+            root = next;
+        }
+    }
+    return root;
+}
+
+int32_t pencil_distance(GPoint from, GPoint to) {
+    int32_t dx = to.x - from.x, dy = to.y - from.y;
+    return square_root(dx * dx + dy * dy);
+}
+
+// One round touch of the pencil. Ink fades out over the last 1.8 px of the edge,
+// and the paper grain decides how dark each pixel gets.
+static void touch(PencilId pencil, int cx, int cy, int half_width, int pressure) {
+    int32_t limits[16][LEVELS];
+    const int reach = half_width + 13;
+    // 29 / pressure, rounded up. With 20 bits the result is the same as a real division.
+    const int32_t edge_per_ink = ((29 << 20) + pressure - 1) / pressure;
+    for (int g = 0; g < 16; g++) {
+        for (int l = 0; l < LEVELS; l++) {
+            int r = reach - ((s_ink_needed[g][l] * edge_per_ink) >> 20);
+            limits[g][l] = (s_ink_needed[g][l] <= pressure && r > 0) ? r * r : -1;
+        }
+    }
+
+    int left = (cx - reach) / PENCIL_UNIT, right = (cx + reach) / PENCIL_UNIT + 1;
+    int top = (cy - reach) / PENCIL_UNIT, bottom = (cy + reach) / PENCIL_UNIT + 1;
+    left = left < 0 ? 0 : left;
+    top = top < 0 ? 0 : top;
+    right = right >= s_size.w ? s_size.w - 1 : right;
+    bottom = bottom >= s_size.h ? s_size.h - 1 : bottom;
+
+    uint8_t *data = gbitmap_get_data(s_paper);
+    int stride = gbitmap_get_bytes_per_row(s_paper);
+    for (int y = top; y <= bottom; y++) {
+        int dy = y * PENCIL_UNIT - cy;
+        uint8_t *row = data + y * stride;
+        const uint8_t *grain = GRAIN + (y & (GRAIN_SIZE - 1)) * GRAIN_SIZE;
+        for (int x = left; x <= right; x++) {
+            int dx = x * PENCIL_UNIT - cx;
+            int32_t d = dx * dx + dy * dy;
+            const int32_t *limit = limits[grain[x & (GRAIN_SIZE - 1)]];
+            int level = d <= limit[2] ? 3 : d <= limit[1] ? 2 : d <= limit[0] ? 1 : 0;
+            int shift = x & 1 ? 0 : 4;
+            // A pixel is the pencil's number * SHADES + the level, and only gets darker
+            if (level > ((row[x >> 1] >> shift) & 15) % SHADES) {
+                row[x >> 1] = (row[x >> 1] & ~(15 << shift)) | ((pencil * SHADES + level) << shift);
+            }
+        }
+    }
+}
+
+void pencil_line_segment(PencilLine *line, GPoint from, GPoint to) {
+    if (!s_paper) {
+        return;
+    }
+    int32_t length = pencil_distance(from, to);
+    int steps = length / PENCIL_UNIT + 1;
+    for (int i = 0; i <= steps; i++) {
+        int32_t at = line->position + length * i / steps;
+        // The pressure rises and falls along the stroke, and is lighter at the ends
+        int32_t wave = sin_lookup((at * 6 / 10 * (TRIG_MAX_ANGLE / 1024) + line->phase) % TRIG_MAX_ANGLE);
+        int pressure = ONE * 86 / 100 + ONE * 14 / 100 * wave / TRIG_MAX_RATIO;
+        int32_t end = at < line->length - at ? at : line->length - at;
+        int taper = ONE * 65 / 100 + (end > 0 ? end : 0) * ONE / (14 * PENCIL_UNIT);
+        taper = taper > ONE ? ONE : taper;
+        touch(line->pencil, from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps,
+              line->half_width * pressure / ONE * taper / ONE, pressure);
+    }
+    line->position += length;
+}
