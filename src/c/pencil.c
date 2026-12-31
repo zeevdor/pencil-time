@@ -19,7 +19,7 @@ bool pencil_init(GSize size) {
     if (!s_paper) {
         return false;
     }
-    pencil_erase_rows(0, size.h);
+    pencil_erase(GRect(0, 0, size.w, size.h));
 
     static const int16_t LEVEL_INK[LEVELS] = { 160, 368, 576 };
     // (grain / 16) ^ 1.6 * 0.43, the high spots of the paper take less graphite
@@ -50,12 +50,19 @@ void pencil_draw_paper(GContext *ctx, GPoint origin) {
     }
 }
 
-void pencil_erase_rows(int top, int bottom) {
-    top = top < 0 ? 0 : top;
-    bottom = bottom > s_size.h ? s_size.h : bottom;
-    if (s_paper && top < bottom) {
-        int stride = gbitmap_get_bytes_per_row(s_paper);
-        memset(gbitmap_get_data(s_paper) + top * stride, 0, (bottom - top) * stride);
+void pencil_erase(GRect area) {
+    if (!s_paper) {
+        return;
+    }
+    grect_clip(&area, &GRect(0, 0, s_size.w, s_size.h));
+    if (area.size.w <= 0 || area.size.h <= 0) {
+        return;
+    }
+    int stride = gbitmap_get_bytes_per_row(s_paper);
+    uint8_t *data = gbitmap_get_data(s_paper);
+    // Two pixels in a byte
+    for (int y = area.origin.y; y < area.origin.y + area.size.h; y++) {
+        memset(data + y * stride + area.origin.x / 2, 0, area.size.w / 2);
     }
 }
 
@@ -128,7 +135,7 @@ void pencil_line_segment(PencilLine *line, GPoint from, GPoint to) {
         int32_t wave = sin_lookup((at * 6 / 10 * (TRIG_MAX_ANGLE / 1024) + line->phase) % TRIG_MAX_ANGLE);
         int pressure = ONE * 86 / 100 + ONE * 14 / 100 * wave / TRIG_MAX_RATIO;
         int32_t end = at < line->length - at ? at : line->length - at;
-        int taper = ONE * 65 / 100 + (end > 0 ? end : 0) * ONE / (14 * PENCIL_UNIT);
+        int taper = ONE * 65 / 100 + (end > 0 ? end : 0) * ONE / PENCIL_TAPER;
         taper = taper > ONE ? ONE : taper;
         touch(line->pencil, from.x + (to.x - from.x) * i / steps, from.y + (to.y - from.y) * i / steps,
               line->half_width * pressure / ONE * taper / ONE, pressure);

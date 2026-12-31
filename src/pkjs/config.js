@@ -40,6 +40,16 @@ module.exports = [
           { label: '12 hour, with AM and PM', value: '1' },
           { label: '24 hour', value: '2' }
         ]
+      },
+      {
+        type: 'radiogroup',
+        messageKey: 'ICON_POSITION',
+        label: 'Icons',
+        defaultValue: '0',
+        options: [
+          { label: 'Right of the numbers', value: '0' },
+          { label: 'Left of the numbers', value: '1' }
+        ]
       }
     ]
   },

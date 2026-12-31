@@ -15,7 +15,7 @@ typedef struct { GColor shades[4]; } PencilColors;
 void pencil_set_colors(PencilId pencil, const PencilColors *colors);
 
 void pencil_draw_paper(GContext *ctx, GPoint origin);
-void pencil_erase_rows(int top, int bottom);
+void pencil_erase(GRect area);    // The x and the width must be even
 
 // A line being drawn. Coordinates and lengths are in 1/16 px.
 typedef struct {
@@ -27,6 +27,7 @@ typedef struct {
 } PencilLine;
 
 #define PENCIL_UNIT 16
+#define PENCIL_TAPER (14 * PENCIL_UNIT)   // A stroke is thinner this close to its ends
 
 int32_t pencil_distance(GPoint from, GPoint to);
 void pencil_line_segment(PencilLine *line, GPoint from, GPoint to);

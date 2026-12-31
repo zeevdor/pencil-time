@@ -4,6 +4,7 @@
 
 #define PERSIST_COLORS 1
 #define PERSIST_TIME_FORMAT 2
+#define PERSIST_ICON_POSITION 3
 
 // The values must match the options in src/pkjs/config.js
 typedef enum {
@@ -12,6 +13,11 @@ typedef enum {
     TIME_FORMAT_24H,
     TIME_FORMAT_COUNT
 } TimeFormat;
+
+typedef enum {
+    ICON_POSITION_RIGHT,
+    ICON_POSITION_LEFT
+} IconPosition;
 
 #define LOW_BATTERY 20     // From here down the battery is red
 
@@ -51,6 +57,7 @@ static Layer *s_layer;
 static int s_colors;
 static bool s_battery_low;
 static int s_time_format;
+static int s_icon_position;
 
 static void redraw(void) {
     if (s_layer) {
@@ -78,17 +85,23 @@ static void set_colors(int index) {
 }
 
 // --- EVENTS ---
-static void update_steps(void) {
+static void update_health(void) {
     time_t now = time(NULL);
     // Not from the start of today, because just after midnight that would be an empty period
     HealthServiceAccessibilityMask mask = health_service_metric_accessible(HealthMetricStepCount, now - SECONDS_PER_HOUR, now);
     bool available = mask & HealthServiceAccessibilityMaskAvailable;
-    face_set_steps(available ? (int)health_service_sum_today(HealthMetricStepCount) : -1);
+    int steps = available ? (int)health_service_sum_today(HealthMetricStepCount) : -1;
+    int heart_rate = 0;
+#if defined(PBL_PLATFORM_EMERY)
+    // The watch's own latest reading, at most 15 minutes old. Asks for no extra measurements.
+    heart_rate = (int)health_service_peek_current_value(HealthMetricHeartRateBPM);
+#endif
+    face_set_health(steps, heart_rate);
 }
 
 static void tick_handler(struct tm *time, TimeUnits units_changed) {
-    update_steps();
     face_set_24h(s_time_format == TIME_FORMAT_WATCH ? clock_is_24h_style() : s_time_format == TIME_FORMAT_24H);
+    update_health();
     face_set_date(time);
     face_set_time(time);
     redraw();
@@ -116,6 +129,13 @@ static int read_choice(const Tuple *tuple) {
     return tuple->type == TUPLE_CSTRING ? atoi(tuple->value->cstring) : tuple->value->int32;
 }
 
+// An unknown choice becomes the first one
+static void set_icon_position(int position) {
+    s_icon_position = position == ICON_POSITION_LEFT ? ICON_POSITION_LEFT : ICON_POSITION_RIGHT;
+    face_set_icons_left(s_icon_position == ICON_POSITION_LEFT);
+    redraw();
+}
+
 static void settings_received(DictionaryIterator *message, void *context) {
     Tuple *colors = dict_find(message, MESSAGE_KEY_COLORS);
     if (colors) {
@@ -127,6 +147,11 @@ static void settings_received(DictionaryIterator *message, void *context) {
         set_time_format(read_choice(time_format));
         persist_write_int(PERSIST_TIME_FORMAT, s_time_format);
         show_now();
+    }
+    Tuple *icon_position = dict_find(message, MESSAGE_KEY_ICON_POSITION);
+    if (icon_position) {
+        set_icon_position(read_choice(icon_position));
+        persist_write_int(PERSIST_ICON_POSITION, s_icon_position);
     }
 }
 
@@ -149,6 +174,7 @@ static void window_load(Window *window) {
     set_colors(persist_read_int(PERSIST_COLORS));   // 0 if nothing is saved
     battery_handler(battery_state_service_peek());
     set_time_format(persist_read_int(PERSIST_TIME_FORMAT));
+    set_icon_position(persist_read_int(PERSIST_ICON_POSITION));
     show_now();
     tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
     battery_state_service_subscribe(battery_handler);
@@ -172,7 +198,7 @@ int main(void) {
     window_set_window_handlers(s_window, (WindowHandlers) { .load = window_load, .unload = window_unload });
 
     app_message_register_inbox_received(settings_received);
-    app_message_open(128, 0);   // Two short settings from the phone, nothing is sent back
+    app_message_open(128, 0);   // Three short settings from the phone, nothing is sent back
 
     window_stack_push(s_window, true);
 

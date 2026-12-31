@@ -16,7 +16,8 @@
         "enableMultiJS": true,
         "messageKeys": [
             "COLORS",
-            "TIME_FORMAT"
+            "TIME_FORMAT",
+            "ICON_POSITION"
         ],
         "projectType": "native",
         "resources": {
@@ -24,6 +25,7 @@
         },
         "sdkVersion": "3",
         "targetPlatforms": [
+            "emery",
             "gabbro"
         ],
         "uuid": "8772c304-a780-4a13-bd4a-30d4478c603c",
@@ -31,5 +33,5 @@
             "watchface": true
         }
     },
-    "version": "1.2.1"
+    "version": "1.4.1"
 }
