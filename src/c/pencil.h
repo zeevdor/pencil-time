@@ -8,18 +8,33 @@ typedef enum {
     PENCIL_MAIN,
     PENCIL_BATTERY,
     PENCIL_HEART,
-    PENCIL_TEMPERATURE,
     PENCIL_STEPS,
-    PENCIL_COUNT    // The palette has room for 5
+    PENCIL_HEART_RATE,      // Its number
+    PENCIL_TEMPERATURE,
+    PENCIL_SHADOW,
+    PENCIL_COUNT
 } PencilId;
 
-// Light, medium and dark. New colors work at any time, nothing is redrawn.
+// Light, medium and dark. Only the main pencil and the temperature have room for three different
+// ones. For the others medium and dark are the same, and the shadow is a single color.
 typedef struct { GColor shades[3]; } PencilColors;
 void pencil_set_paper(GColor paper);
+// New colors also change what is already drawn. With NULL the pencil draws like the main one from
+// now on, and that needs a new drawing, both when it starts and when it ends.
 void pencil_set_colors(PencilId pencil, const PencilColors *colors);
 
 void pencil_draw_paper(GContext *ctx, GPoint origin);
 void pencil_erase(GRect area);    // The x and the width must be even
+
+// Copies a part of the drawing, two pixels in a byte, and puts it back. The x and the width must be even.
+void pencil_save(GRect area, uint8_t *copy);
+void pencil_restore(GRect area, const uint8_t *copy);
+
+// Fills a shape with an even tone from 1 to 3, or erases it with 0. Points are in 1/16 px.
+// A shadow falls only on empty paper.
+void pencil_fill(const GPoint *points, int num_points, PencilId pencil, int level, bool is_shadow);
+// Draws pixels of 2 bits each, 0 stays as it is. Each row starts at a new byte.
+void pencil_draw_pixels(GRect area, const uint8_t *pixels);
 
 // A line being drawn. Coordinates and lengths are in 1/16 px.
 typedef struct {

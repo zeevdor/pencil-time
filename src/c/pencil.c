@@ -6,10 +6,20 @@
 #define ONE 1024    // Fixed point for ink amounts
 
 static GBitmap *s_paper;
-// The paper, then the LEVELS shades of each pencil. Used by the bitmap, so a new color shows at the next draw.
-static GColor s_palette[1 + PENCIL_COUNT * LEVELS];
-_Static_assert(ARRAY_LENGTH(s_palette) == 16, "The palette must have 16 colors");
-static const uint8_t LEVEL_OF[16] = { 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3 };
+// The paper is the first one. Used by the bitmap, so a new color shows at the next draw.
+static GColor s_palette[16];
+// Where the light, medium and dark shade of each pencil are in it
+static const uint8_t PLACES_OF[PENCIL_COUNT][LEVELS] = {
+    [PENCIL_MAIN] = { 1, 2, 3 },
+    [PENCIL_BATTERY] = { 4, 5, 5 },
+    [PENCIL_HEART] = { 6, 7, 7 },
+    [PENCIL_STEPS] = { 8, 9, 9 },
+    [PENCIL_HEART_RATE] = { 10, 11, 11 },
+    [PENCIL_TEMPERATURE] = { 12, 13, 14 },
+    [PENCIL_SHADOW] = { 15, 15, 15 }
+};
+static const uint8_t LEVEL_OF[16] = { 0, 1, 2, 3, 1, 3, 1, 3, 1, 3, 1, 3, 1, 2, 3, 1 };
+static bool s_is_like_main[PENCIL_COUNT];
 static GSize s_size;
 
 // How much ink each grain height needs to reach each level
@@ -46,7 +56,14 @@ void pencil_set_paper(GColor paper) {
 }
 
 void pencil_set_colors(PencilId pencil, const PencilColors *colors) {
-    memcpy(&s_palette[1 + pencil * LEVELS], colors->shades, sizeof(colors->shades));
+    s_is_like_main[pencil] = !colors;
+    for (int l = 0; colors && l < LEVELS; l++) {
+        s_palette[PLACES_OF[pencil][l]] = colors->shades[l];
+    }
+}
+
+static const uint8_t *places_of(PencilId pencil) {
+    return PLACES_OF[s_is_like_main[pencil] ? PENCIL_MAIN : pencil];
 }
 
 void pencil_draw_paper(GContext *ctx, GPoint origin) {
@@ -72,6 +89,84 @@ void pencil_erase(GRect area) {
     }
 }
 
+static void set_pixel(int x, int y, int color) {
+    if (x < 0 || y < 0 || x >= s_size.w || y >= s_size.h) {
+        return;
+    }
+    uint8_t *byte = gbitmap_get_data(s_paper) + y * gbitmap_get_bytes_per_row(s_paper) + x / 2;
+    int shift = x & 1 ? 0 : 4;
+    *byte = (*byte & ~(15 << shift)) | (color << shift);
+}
+
+static bool is_empty(int x, int y) {
+    return x < 0 || y < 0 || x >= s_size.w || y >= s_size.h ||
+        !(gbitmap_get_data(s_paper)[y * gbitmap_get_bytes_per_row(s_paper) + x / 2] >> (x & 1 ? 0 : 4) & 15);
+}
+
+void pencil_save(GRect area, uint8_t *copy) {
+    if (!s_paper) {
+        return;
+    }
+    int stride = gbitmap_get_bytes_per_row(s_paper);
+    for (int y = 0; y < area.size.h; y++) {
+        memcpy(copy + y * area.size.w / 2, gbitmap_get_data(s_paper) + (area.origin.y + y) * stride + area.origin.x / 2, area.size.w / 2);
+    }
+}
+
+void pencil_restore(GRect area, const uint8_t *copy) {
+    if (!s_paper) {
+        return;
+    }
+    int stride = gbitmap_get_bytes_per_row(s_paper);
+    for (int y = 0; y < area.size.h; y++) {
+        memcpy(gbitmap_get_data(s_paper) + (area.origin.y + y) * stride + area.origin.x / 2, copy + y * area.size.w / 2, area.size.w / 2);
+    }
+}
+
+void pencil_fill(const GPoint *points, int num_points, PencilId pencil, int level, bool is_shadow) {
+    if (!s_paper) {
+        return;
+    }
+    int top = points[0].y, bottom = points[0].y;
+    for (int i = 1; i < num_points; i++) {
+        top = points[i].y < top ? points[i].y : top;
+        bottom = points[i].y > bottom ? points[i].y : bottom;
+    }
+    int color = level ? places_of(pencil)[level - 1] : 0;
+    for (int y = top / PENCIL_UNIT; y <= bottom / PENCIL_UNIT; y++) {
+        // Each row is filled as one piece, so a hole or a deep bay in the shape would be filled too
+        int at = y * PENCIL_UNIT, left = INT16_MAX, right = INT16_MIN;
+        for (int i = 0; i < num_points; i++) {
+            GPoint a = points[i], b = points[(i + 1) % num_points];
+            if ((a.y > at) != (b.y > at)) {
+                int x = a.x + (b.x - a.x) * (at - a.y) / (b.y - a.y);
+                left = x < left ? x : left;
+                right = x > right ? x : right;
+            }
+        }
+        for (int x = (left + PENCIL_UNIT - 1) / PENCIL_UNIT; x * PENCIL_UNIT <= right; x++) {
+            if (!is_shadow || is_empty(x, y)) {
+                set_pixel(x, y, color);
+            }
+        }
+    }
+}
+
+void pencil_draw_pixels(GRect area, const uint8_t *pixels) {
+    if (!s_paper) {
+        return;
+    }
+    int stride = (area.size.w + 3) / 4;
+    for (int y = 0; y < area.size.h; y++) {
+        for (int x = 0; x < area.size.w; x++) {
+            int level = pixels[y * stride + x / 4] >> (6 - x % 4 * 2) & 3;
+            if (level) {
+                set_pixel(area.origin.x + x, area.origin.y + y, PLACES_OF[PENCIL_MAIN][level - 1]);
+            }
+        }
+    }
+}
+
 static int32_t square_root(int32_t value) {
     int32_t root = 0;
     for (int32_t bit = 1 << 15; bit; bit >>= 1) {
@@ -91,6 +186,7 @@ int32_t pencil_distance(GPoint from, GPoint to) {
 // One round touch of the pencil. Ink fades out over the last 1.8 px of the edge,
 // and the paper grain decides how dark each pixel gets.
 static void touch(PencilId pencil, int cx, int cy, int half_width, int pressure) {
+    const uint8_t *places = places_of(pencil);
     int32_t limits[16][LEVELS];
     const int reach = half_width + 13;
     // 29 / pressure, rounded up. With 20 bits the result is the same as a real division.
@@ -123,7 +219,7 @@ static void touch(PencilId pencil, int cx, int cy, int half_width, int pressure)
             int shift = x & 1 ? 0 : 4;
             // A pixel is a place in the palette, and only gets darker
             if (level > LEVEL_OF[(row[x >> 1] >> shift) & 15]) {
-                row[x >> 1] = (row[x >> 1] & ~(15 << shift)) | ((pencil * LEVELS + level) << shift);
+                row[x >> 1] = (row[x >> 1] & ~(15 << shift)) | (places[level - 1] << shift);
             }
         }
     }

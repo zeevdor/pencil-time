@@ -1,6 +1,9 @@
 #pragma once
 #include <pebble.h>
 
+// The digital face. Call this before it is shown instead of the analog one, it erases everything.
+void face_start(void);
+
 // Each part is redrawn only if it changed.
 // Set the format first, then what is shown and its values in any order. Then draw the details,
 // and set the date and the time last.
@@ -42,4 +45,14 @@ void face_set_health(int steps, int heart_rate);
 void face_set_battery(int percent);
 // Draws the steps, heart rate, battery and weather together, if any of them changed
 void face_draw_details(void);
-void face_set_time(const struct tm *time);
+
+typedef enum {
+    DRAW_AT_ONCE,
+    WRITE_CHANGED,      // Only the digits that changed
+    WRITE_ALL
+} TimeDrawing;
+// If digits have to be written, call face_write_more every FRAME_TIME until it returns false.
+// The shoe prints walk meanwhile.
+#define FRAME_TIME 70   // In milliseconds
+void face_set_time(const struct tm *time, TimeDrawing drawing);
+bool face_write_more(void);

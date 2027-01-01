@@ -2,24 +2,45 @@ var Clay = require('@rebble/clay');
 var config = require('./config');
 var weather = require('./weather');
 
-// Runs inside the settings page: only the Pebble Time 2 shows the heart rate,
-// so other watches don't get the switch
-function hideHeartRateSwitch() {
+// Runs inside the settings page, so it can't use anything from outside. Shows only the settings that
+// do something on this watch with the chosen face. The hidden ones keep their values.
+function hideUnusedSettings() {
   var clayPage = this;
   clayPage.on(clayPage.EVENTS.AFTER_BUILD, function() {
     var watch = clayPage.meta.activeWatchInfo;
-    if (watch && watch.platform !== 'emery') {
-      clayPage.getItemByMessageKey('SHOW_HEART_RATE').hide();
+    var isRound2 = !!watch && watch.platform !== 'emery';
+    var face = clayPage.getItemByMessageKey('ANALOG');
+
+    function showIf(isUsed, messageKeys) {
+      messageKeys.forEach(function(messageKey) {
+        var item = clayPage.getItemByMessageKey(messageKey);
+        if (isUsed) {
+          item.show();
+        } else {
+          item.hide();
+        }
+      });
     }
+
+    function update() {
+      var isAnalog = face.get() === '1';
+      showIf(!isAnalog, ['TIME_FORMAT', 'ICON_POSITION', 'WRITING']);
+      showIf(!isAnalog || !isRound2, ['SHOW_BATTERY']);
+      showIf(!isRound2, ['SHOW_HEART_RATE', 'AGE']);    // The Round 2 has no sensor
+    }
+
+    face.on('change', update);
+    update();
   });
 }
 
 // Shows the settings page and sends the choices to the watch
-var clay = new Clay(config, hideHeartRateSwitch);
+var clay = new Clay(config, hideUnusedSettings);
 
 function isWeatherShown() {
   try {
-    return !!JSON.parse(localStorage.getItem('clay-settings')).SHOW_WEATHER;
+    var settings = JSON.parse(localStorage.getItem('clay-settings'));
+    return !!settings.SHOW_WEATHER;
   } catch (e) {
     return false;   // Nothing is saved yet
   }

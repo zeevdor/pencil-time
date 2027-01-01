@@ -23,6 +23,17 @@ module.exports = [
     items: [
       {
         type: 'radiogroup',
+        messageKey: 'ANALOG',
+        label: 'Face',
+        description: 'Settings that the chosen face does not use are hidden.',
+        defaultValue: '0',
+        options: [
+          { label: 'Digital', value: '0' },
+          { label: 'Analog', value: '1' }
+        ]
+      },
+      {
+        type: 'radiogroup',
         messageKey: 'COLORS',
         label: 'Pencil and paper',
         defaultValue: '0',
@@ -57,6 +68,19 @@ module.exports = [
           { label: 'Right of the numbers', value: '0' },
           { label: 'Left of the numbers', value: '1' }
         ]
+      },
+      {
+        type: 'radiogroup',
+        messageKey: 'WRITING',
+        label: 'Writing animation',
+        description: 'Writes the time by hand, and the shoe prints walk meanwhile. Every minute writes only ' +
+          'the digits that changed, and uses more battery. Not during Quiet Time.',
+        defaultValue: '0',
+        options: [
+          { label: 'Off', value: '0' },
+          { label: 'Every hour', value: '1' },
+          { label: 'Every minute', value: '2' }
+        ]
       }
     ]
   },
@@ -71,13 +95,23 @@ module.exports = [
         label: 'Heart rate',
         defaultValue: true    // Hidden on the Round 2 by index.js, it has no sensor
       },
+      {
+        type: 'slider',
+        messageKey: 'AGE',
+        label: 'Your age',
+        description: 'Only for the color of the heart rate: green, amber and red for light, moderate ' +
+          'and hard effort, blue below 50. It is not medical advice. Your age stays on your phone and watch.',
+        defaultValue: 30,
+        min: 10,
+        max: 100
+      },
       { type: 'toggle', messageKey: 'SHOW_BATTERY', label: 'Battery', defaultValue: true },
       {
         type: 'toggle',
         messageKey: 'SHOW_WEATHER',
         label: 'Temperature',
-        description: 'On the Pebble Round 2 also a weather icon. It comes from the Pebble app, for ' +
-          'your first weather location there. Shows -- if there is nothing from the last 3 hours.',
+        description: 'The weather comes from the Pebble app, for your first weather location there. Shows -- ' +
+          'if there is nothing from the last 3 hours. On the Pebble Round 2 the digital face also has a weather icon.',
         defaultValue: false
       }
     ]

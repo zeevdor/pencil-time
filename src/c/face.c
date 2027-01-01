@@ -1,6 +1,7 @@
 #include "face.h"
 #include "handwriting.h"
 #include "pencil.h"
+#include "sketch.h"
 
 // --- LAYOUT, in pixels ---
 // Each area is erased before its part is drawn again, so the areas must not overlap.
@@ -75,7 +76,6 @@ static const FaceLayout LAYOUT_12H = {
 #error "This watch needs its own layout"
 #endif
 
-#define TEXT_HALF_WIDTH 34      // In 1/16 px
 #define AM_PM_GAP 8             // From the last digit
 #define AM_PM_MIN_RIGHT 192     // Below the digits, when the temperature is in the same row
 
@@ -89,20 +89,6 @@ typedef struct {
     int weather_height;
     GRect left_of_am_pm;        // Area of the battery and the weather if they are there, or empty
 } DetailsLayout;
-
-// In glyph units
-#define LETTER_GAP (GLYPH_HEIGHT * 16 / 100)
-#define WORD_GAP (GLYPH_HEIGHT * 40 / 100)
-
-// A glyph on the paper. Positions are in 1/16 px, scales in 1/16 px per 1024 glyph units.
-typedef struct {
-    const Glyph *glyph;
-    GPoint origin;
-    int32_t scale_x;
-    int32_t scale_y;
-    int16_t half_width;
-    PencilId pencil;
-} PlacedGlyph;
 
 #define NOT_SET -2
 
@@ -150,133 +136,34 @@ static DetailsLayout arrange_details(void) {
 #endif
 }
 
-// --- GLYPHS ---
-static GPoint glyph_point(const PlacedGlyph *placed, int index) {
-    return GPoint(placed->origin.x + POINTS[index][0] * placed->scale_x / 1024,
-                  placed->origin.y + POINTS[index][1] * placed->scale_y / 1024);
+// --- STEPPING ---
+#define STEP_HEIGHT 52      // In 1/16 px. The foot on the ground is lower, there is no room above.
+
+static GPoint s_shoes_origin;
+static int32_t s_shoes_scale;
+static enum { STANDING, LEFT_FOOT_UP, RIGHT_FOOT_UP } s_step;
+
+static void draw_shoes(void) {
+    int left = s_step == RIGHT_FOOT_UP ? STEP_HEIGHT : 0;
+    int right = s_step == LEFT_FOOT_UP ? STEP_HEIGHT : 0;
+    int one_foot = SHOE_PRINTS.num_strokes / 2;
+    draw_icon_strokes(&SHOE_PRINTS, 0, one_foot, GPoint(s_shoes_origin.x, s_shoes_origin.y + left), s_shoes_scale);
+    draw_icon_strokes(&SHOE_PRINTS, one_foot, 2 * one_foot, GPoint(s_shoes_origin.x, s_shoes_origin.y + right), s_shoes_scale);
 }
 
-static const Stroke *glyph_stroke(const PlacedGlyph *placed, int stroke) {
-    return &STROKES[placed->glyph->first_stroke + stroke];
-}
-
-static PencilLine start_stroke(const PlacedGlyph *placed, int index) {
-    const Stroke *stroke = glyph_stroke(placed, index);
-    PencilLine line = {
-        .pencil = placed->pencil,
-        .half_width = placed->half_width,
-        .phase = (placed->glyph->first_stroke + index) * 9973 % TRIG_MAX_ANGLE
-    };
-    for (int i = 1; i < stroke->num_points; i++) {
-        line.length += pencil_distance(glyph_point(placed, stroke->first_point + i - 1),
-                                       glyph_point(placed, stroke->first_point + i));
+// Draws only the shoe prints again
+static void take_step(int step) {
+    if (!s_show.steps || s_step == step) {
+        return;
     }
-    return line;
-}
-
-static void draw_glyph(const PlacedGlyph *placed) {
-    for (int s = 0; s < placed->glyph->num_strokes; s++) {
-        const Stroke *stroke = glyph_stroke(placed, s);
-        PencilLine line = start_stroke(placed, s);
-        for (int i = 1; i < stroke->num_points; i++) {
-            pencil_line_segment(&line, glyph_point(placed, stroke->first_point + i - 1),
-                                glyph_point(placed, stroke->first_point + i));
-        }
-    }
-}
-
-static const Glyph *find_glyph(char c, int version) {
-    if (c >= '0' && c <= '9') {
-        return &GLYPHS[(c - '0') * DIGIT_VERSIONS + version % DIGIT_VERSIONS];
-    }
-    const char *letter = c ? strchr(LETTERS, c) : NULL;
-    return letter ? &GLYPHS[10 * DIGIT_VERSIONS + (letter - LETTERS) * LETTER_VERSIONS + version % LETTER_VERSIONS] : NULL;
-}
-
-// Draws one centered line of text, smaller if it would not fit
-static void draw_text(const char *text, int baseline, int max_width) {
-    int32_t x = 0, scale = 0;
-    for (int pass = 0; pass < 2; pass++) {
-        // The first pass measures, the second draws
-        int32_t width = x - LETTER_GAP;
-        if (pass) {
-            if (width <= 0) {
-                return;     // Nothing to draw
-            }
-            int32_t fit = max_width * PENCIL_UNIT * 1024 / width;
-            scale = s_layout->text_height * PENCIL_UNIT * 1024 / GLYPH_HEIGHT;
-            scale = scale > fit ? fit : scale;
-        }
-        x = 0;
-        for (int i = 0; text[i]; i++) {
-            int version = 0;    // Repeated characters get different shapes
-            for (int j = 0; j < i; j++) {
-                version += text[j] == text[i];
-            }
-            const Glyph *glyph = find_glyph(text[i], version);
-            if (!glyph) {
-                x += WORD_GAP;
-                continue;
-            }
-            if (pass) {
-                GPoint origin = GPoint(s_layout->center_x * PENCIL_UNIT + (x - width / 2) * scale / 1024, baseline * PENCIL_UNIT);
-                PlacedGlyph placed = { glyph, origin, scale, scale, TEXT_HALF_WIDTH, PENCIL_MAIN };
-                draw_glyph(&placed);
-            }
-            x += glyph->width + LETTER_GAP;
-        }
-    }
-}
-
-// --- ICONS ---
-// Drawn for this watchface, not from the handwriting sets. Everything is in glyph units.
-typedef struct {
-    int num_points;
-    int half_width;
-    GPoint points[13];
-} IconStroke;
-
-typedef struct {
-    int width;
-    int num_strokes;
-    PencilId pencil;
-    bool filled;            // The strokes are shapes, not lines, so their ends don't get thinner
-    IconStroke strokes[9];
-} Icon;
-
-// A pair of shoe prints, each with a sole of two strokes and a heel
-static const Icon SHOE_PRINTS = { 346, 6, PENCIL_STEPS, true, {
-    { 2, 72, { { 76, -267 }, { 84, -217 } } },
-    { 2, 62, { { 84, -217 }, { 92, -162 } } },
-    { 2, 55, { { 124, -36 }, { 96, -32 } } },
-    { 2, 72, { { 270, -354 }, { 262, -304 } } },
-    { 2, 62, { { 262, -304 }, { 254, -249 } } },
-    { 2, 55, { { 250, -119 }, { 222, -123 } } }
-} };
-
-static const Icon HEART = { 322, 2, PENCIL_HEART, false, {
-    { 8, 24, { { 157, -217 }, { 133, -287 }, { 77, -308 }, { 21, -273 }, { 4, -203 }, { 35, -126 }, { 98, -56 }, { 161, -7 } } },
-    { 8, 24, { { 157, -217 }, { 189, -287 }, { 245, -308 }, { 301, -273 }, { 318, -203 }, { 287, -126 }, { 224, -56 }, { 161, -7 } } }
-} };
-
-static void draw_icon(const Icon *icon, GPoint origin, int32_t scale) {
-    for (int s = 0; s < icon->num_strokes; s++) {
-        const IconStroke *stroke = &icon->strokes[s];
-        GPoint points[ARRAY_LENGTH(stroke->points)];
-        PencilLine line = { .pencil = icon->pencil, .half_width = stroke->half_width * scale / 1024, .phase = s * 9973 % TRIG_MAX_ANGLE };
-        for (int i = 0; i < stroke->num_points; i++) {
-            points[i] = GPoint(origin.x + stroke->points[i].x * scale / 1024, origin.y + stroke->points[i].y * scale / 1024);
-            line.length += i ? pencil_distance(points[i - 1], points[i]) : 0;
-        }
-        if (icon->filled) {
-            line.phase = 0;
-            line.position = PENCIL_TAPER;
-            line.length += 2 * PENCIL_TAPER;
-        }
-        for (int i = 1; i < stroke->num_points; i++) {
-            pencil_line_segment(&line, points[i - 1], points[i]);
-        }
-    }
+    s_step = step;
+    int left = s_shoes_origin.x / PENCIL_UNIT / 2 * 2;
+    int right = (s_shoes_origin.x + SHOE_PRINTS.width * s_shoes_scale / 1024) / PENCIL_UNIT + 1;
+    int top = (s_shoes_origin.y - SHOES_TOP * s_shoes_scale / 1024) / PENCIL_UNIT - 1;
+    int bottom = (s_shoes_origin.y + SHOES_BOTTOM * s_shoes_scale / 1024 + STEP_HEIGHT) / PENCIL_UNIT + 2;
+    top = top < s_layout->details_area.origin.y ? s_layout->details_area.origin.y : top;
+    pencil_erase(GRect(left, top, (right - left + 1) / 2 * 2, bottom - top));
+    draw_shoes();
 }
 
 // --- NUMBERS WITH ICONS ---
@@ -295,18 +182,18 @@ static int32_t number_width(const char *text) {
 }
 
 // Returns the right side of the number. All positions are in 1/16 px.
-static int32_t draw_number(const char *text, GPoint origin, int32_t scale_x, int32_t scale_y) {
+static int32_t draw_number(const char *text, GPoint origin, int32_t scale_x, int32_t scale_y, PencilId pencil) {
     for (int i = 0; text[i]; i++) {
         origin.x += i ? NUMBER_DIGIT_GAP * PENCIL_UNIT : 0;
         if (text[i] == '-') {
             int32_t length = DASH_WIDTH * scale_x / 1024;
             GPoint from = GPoint(origin.x, origin.y - GLYPH_HEIGHT * 40 / 100 * scale_y / 1024);
             GPoint to = GPoint(from.x + length, from.y - 8);
-            PencilLine line = { .half_width = TEXT_HALF_WIDTH, .length = pencil_distance(from, to) };
+            PencilLine line = { .pencil = pencil, .half_width = TEXT_HALF_WIDTH, .length = pencil_distance(from, to) };
             pencil_line_segment(&line, from, to);
             origin.x += length;
         } else {
-            PlacedGlyph placed = { find_glyph(text[i], i), origin, scale_x, scale_y, TEXT_HALF_WIDTH, PENCIL_MAIN };
+            PlacedGlyph placed = { find_glyph(text[i], i), origin, scale_x, scale_y, TEXT_HALF_WIDTH, pencil };
             draw_glyph(&placed);
             origin.x += placed.glyph->width * scale_x / 1024;
         }
@@ -314,16 +201,27 @@ static int32_t draw_number(const char *text, GPoint origin, int32_t scale_x, int
     return origin.x;
 }
 
+static void draw_number_icon(const Icon *icon, GPoint origin, int32_t scale) {
+    if (icon == &SHOE_PRINTS) {
+        s_shoes_origin = origin;
+        s_shoes_scale = scale;
+        draw_shoes();
+    } else {
+        draw_icon(icon, origin, scale);
+    }
+}
+
 // Returns the right side of both
 static int32_t draw_number_and_icon(const char *text, const Icon *icon, GPoint origin, int32_t scale_x, int32_t scale_y) {
     int32_t icon_width = icon->width * scale_y / 1024;
+    PencilId pencil = icon == &HEART ? PENCIL_HEART_RATE : PENCIL_MAIN;
     if (s_icons_left) {
-        draw_icon(icon, origin, scale_y);
+        draw_number_icon(icon, origin, scale_y);
         origin.x += icon_width + NUMBER_ICON_GAP * PENCIL_UNIT;
-        return draw_number(text, origin, scale_x, scale_y);
+        return draw_number(text, origin, scale_x, scale_y, pencil);
     }
-    origin.x = draw_number(text, origin, scale_x, scale_y) + NUMBER_ICON_GAP * PENCIL_UNIT;
-    draw_icon(icon, origin, scale_y);
+    origin.x = draw_number(text, origin, scale_x, scale_y, pencil) + NUMBER_ICON_GAP * PENCIL_UNIT;
+    draw_number_icon(icon, origin, scale_y);
     return origin.x + icon_width;
 }
 
@@ -495,29 +393,7 @@ void face_set_date(const struct tm *time) {
     char text[16];
     snprintf(text, sizeof(text), "%s %d %s", DAYS[time->tm_wday], time->tm_mday, MONTHS[time->tm_mon]);
     pencil_erase(s_layout->date_area);
-    draw_text(text, s_layout->date_baseline, s_layout->date_max_width);
-}
-
-// Positions are in pixels, from the battery's top left corner
-static void draw_battery_line(GPoint battery, PencilId pencil, int x1, int y1, int x2, int y2, int half_width) {
-    GPoint from = GPoint((battery.x + x1) * PENCIL_UNIT, (battery.y + y1) * PENCIL_UNIT);
-    GPoint to = GPoint((battery.x + x2) * PENCIL_UNIT, (battery.y + y2) * PENCIL_UNIT);
-    PencilLine line = { .pencil = pencil, .half_width = half_width, .length = pencil_distance(from, to), .phase = x1 * 2000 };
-    pencil_line_segment(&line, from, to);
-}
-
-static void draw_battery(GPoint battery) {
-    const int w = s_layout->battery.w, h = s_layout->battery.h;
-    draw_battery_line(battery, PENCIL_MAIN, 0, 1, w, 0, 24);
-    draw_battery_line(battery, PENCIL_MAIN, w, 0, w + 1, h, 24);
-    draw_battery_line(battery, PENCIL_MAIN, w + 1, h, 0, h, 24);
-    draw_battery_line(battery, PENCIL_MAIN, 0, h + 1, 0, -1, 24);
-    draw_battery_line(battery, PENCIL_MAIN, w + 4, 4, w + 4, h - 4, 26);
-    // Ten shading lines, one for each 10%
-    for (int i = 0; i < (s_battery + 5) / 10; i++) {
-        int x = 4 + i * (w - 5) / 10;
-        draw_battery_line(battery, PENCIL_BATTERY, x + 2, 4, x, h - 4, 32);
-    }
+    draw_text(text, s_layout->center_x, s_layout->date_baseline, s_layout->text_height, s_layout->date_max_width, MAKE_SMALLER);
 }
 
 void face_draw_details(void) {
@@ -531,7 +407,7 @@ void face_draw_details(void) {
     pencil_erase(s_layout->weather_area);
     draw_steps_and_heart_rate(details.steps_baseline);
     if (s_show.battery) {
-        draw_battery(details.battery);
+        draw_battery(details.battery, s_layout->battery, s_battery);
     }
     if (s_show.weather) {
         draw_weather(&details);
@@ -593,8 +469,76 @@ void face_set_24h(bool is_24h) {
     s_details_changed = true;
 }
 
+// --- WRITING ---
+#define FRAMES_PER_DIGIT 5
+#define EXTRA_FRAMES 5          // So that a single digit is not too fast
+#define FRAMES_PER_STEP 3
+
+// The digits that are still being written
+static struct {
+    PlacedGlyph digits[4];
+    int count;
+    int digit, stroke, point;   // Where the pencil is
+    PencilLine line;
+    int32_t length, written;    // Of all strokes, in 1/16 px
+    int frame;
+} s_writing;
+
+static void write_later(const PlacedGlyph *placed) {
+    s_writing.digits[s_writing.count++] = *placed;
+    for (int i = 0; i < placed->glyph->num_strokes; i++) {
+        s_writing.length += start_stroke(placed, i).length;
+    }
+}
+
+// Whole segments only, so the result is the same as without the animation
+static void write_segment(void) {
+    const PlacedGlyph *placed = &s_writing.digits[s_writing.digit];
+    const Stroke *stroke = glyph_stroke(placed, s_writing.stroke);
+    if (s_writing.point == 0) {
+        s_writing.line = start_stroke(placed, s_writing.stroke);
+    }
+    if (++s_writing.point < stroke->num_points) {
+        int32_t before = s_writing.line.position;
+        pencil_line_segment(&s_writing.line, glyph_point(placed, stroke->first_point + s_writing.point - 1),
+                            glyph_point(placed, stroke->first_point + s_writing.point));
+        s_writing.written += s_writing.line.position - before;
+        return;
+    }
+    s_writing.point = 0;
+    if (++s_writing.stroke == placed->glyph->num_strokes) {
+        s_writing.stroke = 0;
+        s_writing.digit++;
+    }
+}
+
+bool face_write_more(void) {
+    int frames = EXTRA_FRAMES + FRAMES_PER_DIGIT * s_writing.count;
+    s_writing.frame++;
+    bool is_last = s_writing.frame >= frames;
+    while (s_writing.digit < s_writing.count &&
+           (is_last || s_writing.written < s_writing.length * s_writing.frame / frames)) {
+        write_segment();
+    }
+    if (s_writing.digit < s_writing.count) {
+        take_step(s_writing.frame / FRAMES_PER_STEP % 2 ? RIGHT_FOOT_UP : LEFT_FOOT_UP);
+        return true;
+    }
+    take_step(STANDING);
+    return false;
+}
+
+void face_start(void) {
+    pencil_erase(GRect(0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT));
+    memset(&s_writing, 0, sizeof(s_writing));
+    s_step = STANDING;
+    s_day = NOT_SET;
+    s_time_text[0] = '\0';
+    s_details_changed = true;
+}
+
 // --- TIME ---
-void face_set_time(const struct tm *time) {
+void face_set_time(const struct tm *time, TimeDrawing drawing) {
     bool is_24h = s_layout == &LAYOUT_24H;
     int hour = time->tm_hour;
     if (!is_24h) {
@@ -605,9 +549,10 @@ void face_set_time(const struct tm *time) {
     const char *am_pm = is_24h ? "" : time->tm_hour < 12 ? "AM" : "PM";
     char text[sizeof(s_time_text)];
     snprintf(text, sizeof(text), "%s%s", digits, am_pm);
-    if (strcmp(text, s_time_text) == 0) {
+    if (strcmp(text, s_time_text) == 0 && drawing != WRITE_ALL) {
         return;
     }
+    bool is_same_length = strlen(text) == strlen(s_time_text);     // Not at launch either
     strcpy(s_time_text, text);
 
     // Each digit keeps its shape until it changes, and no shape appears twice.
@@ -650,10 +595,17 @@ void face_set_time(const struct tm *time) {
     int32_t top = s_layout->time_middle * PENCIL_UNIT - s_layout->time_height * PENCIL_UNIT / 2;
     int32_t baseline = top + s_layout->time_height * PENCIL_UNIT;
 
+    static const Glyph *s_glyphs[4];     // The ones on the screen
+    memset(&s_writing, 0, sizeof(s_writing));
     pencil_erase(s_layout->time_area);
     for (int i = 0; i < count; i++) {
         PlacedGlyph placed = { glyphs[i], GPoint(x, baseline), scale_x, scale_y, s_layout->half_line_width, PENCIL_MAIN };
-        draw_glyph(&placed);
+        if (drawing == WRITE_ALL || (drawing == WRITE_CHANGED && !(is_same_length && glyphs[i] == s_glyphs[i]))) {
+            write_later(&placed);
+        } else {
+            draw_glyph(&placed);
+        }
+        s_glyphs[i] = glyphs[i];
         x += glyphs[i]->width * scale_x / 1024;
         if (i == count - 3) {
             for (int dot = 0; dot < 2; dot++) {
