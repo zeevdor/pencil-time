@@ -3,11 +3,13 @@
 
 // Darker pixels have higher levels: paper, light gray, dark gray, black
 #define LEVELS 3
-#define SHADES (LEVELS + 1)
 #define ONE 1024    // Fixed point for ink amounts
 
 static GBitmap *s_paper;
-static GColor s_palette[16];    // Used by the bitmap, so a new color shows at the next draw
+// The paper, then the LEVELS shades of each pencil. Used by the bitmap, so a new color shows at the next draw.
+static GColor s_palette[1 + PENCIL_COUNT * LEVELS];
+_Static_assert(ARRAY_LENGTH(s_palette) == 16, "The palette must have 16 colors");
+static const uint8_t LEVEL_OF[16] = { 0, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2, 3 };
 static GSize s_size;
 
 // How much ink each grain height needs to reach each level
@@ -39,8 +41,12 @@ void pencil_deinit(void) {
     }
 }
 
+void pencil_set_paper(GColor paper) {
+    s_palette[0] = paper;
+}
+
 void pencil_set_colors(PencilId pencil, const PencilColors *colors) {
-    memcpy(&s_palette[pencil * SHADES], colors->shades, sizeof(colors->shades));
+    memcpy(&s_palette[1 + pencil * LEVELS], colors->shades, sizeof(colors->shades));
 }
 
 void pencil_draw_paper(GContext *ctx, GPoint origin) {
@@ -115,9 +121,9 @@ static void touch(PencilId pencil, int cx, int cy, int half_width, int pressure)
             const int32_t *limit = limits[grain[x & (GRAIN_SIZE - 1)]];
             int level = d <= limit[2] ? 3 : d <= limit[1] ? 2 : d <= limit[0] ? 1 : 0;
             int shift = x & 1 ? 0 : 4;
-            // A pixel is the pencil's number * SHADES + the level, and only gets darker
-            if (level > ((row[x >> 1] >> shift) & 15) % SHADES) {
-                row[x >> 1] = (row[x >> 1] & ~(15 << shift)) | ((pencil * SHADES + level) << shift);
+            // A pixel is a place in the palette, and only gets darker
+            if (level > LEVEL_OF[(row[x >> 1] >> shift) & 15]) {
+                row[x >> 1] = (row[x >> 1] & ~(15 << shift)) | ((pencil * LEVELS + level) << shift);
             }
         }
     }

@@ -17,7 +17,15 @@
         "messageKeys": [
             "COLORS",
             "TIME_FORMAT",
-            "ICON_POSITION"
+            "ICON_POSITION",
+            "SHOW_WEATHER",
+            "TEMPERATURE",
+            "TEMPERATURE_IS_FAHRENHEIT",
+            "WEATHER",
+            "SINGLE_COLOR",
+            "SHOW_STEPS",
+            "SHOW_HEART_RATE",
+            "SHOW_BATTERY"
         ],
         "projectType": "native",
         "resources": {
@@ -28,10 +36,22 @@
             "emery",
             "gabbro"
         ],
+        "usesPermissions": [
+            {
+                "name": "Health",
+                "reason": "To show your steps and heart rate",
+                "required": true
+            },
+            {
+                "name": "Location",
+                "reason": "To show the weather where you are, if you turn it on",
+                "required": false
+            }
+        ],
         "uuid": "8772c304-a780-4a13-bd4a-30d4478c603c",
         "watchapp": {
             "watchface": true
         }
     },
-    "version": "1.4.1"
+    "version": "1.6.1"
 }

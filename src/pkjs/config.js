@@ -1,4 +1,4 @@
-// The order must match COLORS in src/c/main.c
+// The order must match COLORS in src/c/colors.c
 var COLORS = [
   { name: 'Black on white', paper: '#ffffff', pencil: '#000000' },
   { name: 'Blue on white', paper: '#ffffff', pencil: '#0000aa' },
@@ -31,6 +31,13 @@ module.exports = [
         })
       },
       {
+        type: 'toggle',
+        messageKey: 'SINGLE_COLOR',
+        label: 'Single color',
+        description: 'Draws the icons and the temperature in the pencil color too. Only the battery stays green or red.',
+        defaultValue: false
+      },
+      {
         type: 'radiogroup',
         messageKey: 'TIME_FORMAT',
         label: 'Time format',
@@ -50,6 +57,28 @@ module.exports = [
           { label: 'Right of the numbers', value: '0' },
           { label: 'Left of the numbers', value: '1' }
         ]
+      }
+    ]
+  },
+  {
+    type: 'section',
+    items: [
+      { type: 'heading', defaultValue: 'Show' },
+      { type: 'toggle', messageKey: 'SHOW_STEPS', label: 'Steps', defaultValue: true },
+      {
+        type: 'toggle',
+        messageKey: 'SHOW_HEART_RATE',
+        label: 'Heart rate',
+        defaultValue: true    // Hidden on the Round 2 by index.js, it has no sensor
+      },
+      { type: 'toggle', messageKey: 'SHOW_BATTERY', label: 'Battery', defaultValue: true },
+      {
+        type: 'toggle',
+        messageKey: 'SHOW_WEATHER',
+        label: 'Temperature',
+        description: 'On the Pebble Round 2 also a weather icon. It comes from the Pebble app, for ' +
+          'your first weather location there. Shows -- if there is nothing from the last 3 hours.',
+        defaultValue: false
       }
     ]
   },

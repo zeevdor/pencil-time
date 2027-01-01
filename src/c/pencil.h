@@ -7,11 +7,15 @@ void pencil_deinit(void);
 typedef enum {
     PENCIL_MAIN,
     PENCIL_BATTERY,
-    PENCIL_COUNT
+    PENCIL_HEART,
+    PENCIL_TEMPERATURE,
+    PENCIL_STEPS,
+    PENCIL_COUNT    // The palette has room for 5
 } PencilId;
 
-// Paper first, then light, medium and dark pencil. Works at any time, nothing is redrawn.
-typedef struct { GColor shades[4]; } PencilColors;
+// Light, medium and dark. New colors work at any time, nothing is redrawn.
+typedef struct { GColor shades[3]; } PencilColors;
+void pencil_set_paper(GColor paper);
 void pencil_set_colors(PencilId pencil, const PencilColors *colors);
 
 void pencil_draw_paper(GContext *ctx, GPoint origin);

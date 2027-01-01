@@ -60,9 +60,13 @@ for l in open(LETTERS_FILE,encoding='latin-1'):
         if n not in names:names.append(n)
         cur=[];L['U%d'%(names.index(n)+1)][t[1]].append(cur)
     elif t[0]=='POINTS':v=list(map(int,t[3:]));cur.append(v)
+SIGNS={'-':('-',.12,-46),'*':('\u00ba'.encode().decode('latin-1'),.095,-100)}  # The file is read as latin-1
 def glyph(w,c,i=0):
     """strokes with baseline y=0, up negative, cap height 100; plus width"""
     if c.isdigit():s=P36[int(c)][i%len(P36[int(c)])];return [[v-(100 if k%2 else 0)for k,v in enumerate(t)]for t in s],max(v for t in s for v in t[::2])
+    if c in SIGNS:  # Same scale as the capitals, about 1050 units high, moved to where the sign belongs
+        name,k,y=SIGNS[c];t=L[w][name][i%2][0];x0,y0=min(t[::2]),min(t[1::2])  # The first stroke, without the line under the degree sign
+        return [[(v-y0)*k+y if q%2 else (v-x0)*k for q,v in enumerate(t)]],(max(t[::2])-x0)*k
     s=L[w][c][i%2];X=[v for t in s for v in t[::2]];Y=[v for t in s for v in t[1::2]];x0,y0,h=min(X),min(Y),max(max(Y)-min(Y),1)
     top,bot=(-100,0)if c.isupper()or c in'bdhkl%'else(-88,0)if c in'ti'else(-62,34)if c in'gpqy'else(-92,34)if c=='j'else(-62,0)
     if c=='f':top=-100
@@ -90,7 +94,7 @@ def add(st,w):
 NV=10
 for d in range(10):
     for v in range(NV):add(*glyph('U35',str(d),v))
-CH=''.join(sorted(set('SunMonTueWedThuFriSatJanFebMarAprMayJunJulAugSepOctNovDecsteps')))+'P'  # P for AM and PM, at the end so that the other shapes stay the same
+CH=''.join(sorted(set('SunMonTueWedThuFriSatJanFebMarAprMayJunJulAugSepOctNovDecsteps')))+'PC-*'  # P for PM, the rest for the temperature. * is the degree sign. At the end so that the other shapes stay the same
 for c in CH:
     for v in(0,1):add(*glyph('U35',c,v))
 rng=np.random.default_rng(4);T=64
